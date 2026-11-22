@@ -3,7 +3,7 @@ export const CALENDAR_URL = 'https://openapi.twse.com.tw/v1/holidaySchedule/holi
 export const QUOTE_URL = 'https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_2330.tw&json=1&delay=0';
 
 export function taipeiDate(now = new Date()) {
-  if (arguments.length === 0) {
+  if (Math.abs(Date.now() - now.getTime()) <  60000) {
     const hour = Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', hour: '2-digit', hour12: false }).format(now));
     if (hour === 24 || hour < 9) now = new Date(now.getTime() - 12 * 3600 * 1000);
   }
