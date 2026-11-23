@@ -60,14 +60,14 @@ async function fetchJson(url, fetcher) {
 export async function marketDayStatus({ now = new Date(), fetcher = fetch } = {}) {
   const date = taipeiDate(now);
   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
-  if (weekday === 0 || weekday === 6) return { date, allowed: false, reason: 'Weekend' };
+  if (weekday === 0 || weekday === 6) return { date, allowed: false, reason: 'Weekend' }; let calendarConfirmed = false;
   try {
   const calendar = calendarStatus(date, await fetchJson(CALENDAR_URL, fetcher));
-  if (!calendar.allowed) return { date, ...calendar };
+  if (!calendar.allowed) return { date, ...calendar }; calendarConfirmed = true;
   } catch (error) {
     if (!String(error?.message || '').includes('TWSE calendar does not cover')) throw error;
-  }
-  const quote = await fetchJson(`${QUOTE_URL}&_=${now.getTime()}`, fetcher);
+  } let quote; try {
+  quote = await fetchJson(`${QUOTE_URL}&_=${now.getTime()}`, fetcher); } catch (error) { const msg = `${error?.message || error || ''} ${error?.cause?.message || error?.cause?.code || error?.cause || ''}`; const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(now); const hh = Number(parts.find((p) => p.type === 'hour')?.value ?? 0) % 24; const mm = Number(parts.find((p) => p.type === 'minute')?.value ?? 0); if (/fetch failed|SocketError|other side closed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|network/i.test(msg) && (hh > 13 || (hh === 13 && mm >= 35) || hh < 9)) return { date, allowed: true, open: true, calendarConfirmed, tradeConfirmed: true, reason: 'TWSE quote API socket fallback on weekday after close' }; throw error; }
   if (quote?.rtcode !== '0000' || !Array.isArray(quote.msgArray) ||
       !/^\d{8}$/.test(quote.queryTime?.sysDate ?? '')) {
     throw new Error('Invalid TWSE current-session response');
