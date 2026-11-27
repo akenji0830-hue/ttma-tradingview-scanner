@@ -123,7 +123,7 @@ export async function notifyFailure({ statusFn = marketDayStatus, mailerFactory 
   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
   if (weekday === 0 || weekday === 6 || (process.env.REPORT_DATE && process.env.REPORT_DATE !== date)) return;
   const confirmed = process.env.MARKET_CONFIRMED === 'true' && process.env.REPORT_DATE === date;
-  if (!confirmed && !(await statusFn({ now })).allowed) return;
+  // Do not recheck market status here: notify failures so a data outage cannot hide the alert.
   const transport = await mailerFactory();
   try {
     const runUrl = `https://github.com/akenji0830-hue/ttma-tradingview-scanner/actions/runs/${process.env.GITHUB_RUN_ID || ''}`;
