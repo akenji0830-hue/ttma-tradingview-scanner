@@ -17,7 +17,7 @@ on:
         default: ''
   # One weekday fallback at 14:20 Taipei. Cloudflare remains the primary 13:32 trigger.
   schedule:
-    - cron: '20 6 * * 1-5'
+    - cron: '17 6 * * 1-5'
 
 permissions:
   contents: read
