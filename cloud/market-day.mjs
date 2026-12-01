@@ -76,6 +76,10 @@ export async function marketDayStatus({ now = new Date(), fetcher = fetch } = {}
     console.warn(`TWSE calendar unavailable: ${calendarError}; checking TSMC same-day trades.`);
   }
 
+  if (calendarConfirmed && !calendarAllowed) {
+    return { date, allowed: false, reason: calendarReason };
+  }
+
   let quote;
   try {
     quote = await fetchJson(`${QUOTE_URL}&_=${now.getTime()}`, fetcher);
