@@ -60,25 +60,69 @@ async function fetchJson(url, fetcher) {
 export async function marketDayStatus({ now = new Date(), fetcher = fetch } = {}) {
   const date = taipeiDate(now);
   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
-  if (weekday === 0 || weekday === 6) return { date, allowed: false, reason: 'Weekend' }; let calendarConfirmed = false;
+  if (weekday === 0 || weekday === 6) return { date, allowed: false, reason: 'Weekend' };
+
+  let calendarConfirmed = false;
+  let calendarAllowed = false;
+  let calendarReason = '';
+  let calendarError = '';
   try {
-  const calendar = calendarStatus(date, await fetchJson(CALENDAR_URL, fetcher));
-  if (!calendar.allowed) return { date, ...calendar }; calendarConfirmed = true;
+    const calendar = calendarStatus(date, await fetchJson(CALENDAR_URL, fetcher));
+    calendarConfirmed = true;
+    calendarAllowed = calendar.allowed;
+    calendarReason = calendar.reason;
   } catch (error) {
-    if (!String(error?.message || '').includes('TWSE calendar does not cover')) throw error;
-  } let quote; try {
-  quote = await fetchJson(`${QUOTE_URL}&_=${now.getTime()}`, fetcher); } catch (error) { const msg = `${error?.message || error || ''} ${error?.cause?.message || error?.cause?.code || error?.cause || ''}`; const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(now); const hh = Number(parts.find((p) => p.type === 'hour')?.value ?? 0) % 24; const mm = Number(parts.find((p) => p.type === 'minute')?.value ?? 0); if (/fetch failed|SocketError|other side closed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|network/i.test(msg) && (hh > 13 || (hh === 13 && mm >= 35) || hh < 9)) return { date, allowed: true, open: true, calendarConfirmed, tradeConfirmed: true, reason: 'TWSE quote API socket fallback on weekday after close' }; throw error; }
+    calendarError = String(error?.message || error);
+    console.warn(`TWSE calendar unavailable: ${calendarError}; checking TSMC same-day trades.`);
+  }
+
+  let quote;
+  try {
+    quote = await fetchJson(`${QUOTE_URL}&_=${now.getTime()}`, fetcher);
+  } catch (error) {
+    const msg = `${error?.message || error || ''} ${error?.cause?.message || error?.cause?.code || error?.cause || ''}`;
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false,
+    }).formatToParts(now);
+    const hh = Number(parts.find((p) => p.type === 'hour')?.value ?? 0) % 24;
+    const mm = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
+    const afterClose = hh > 13 || (hh === 13 && mm >= 35) || hh < 9;
+    const networkError = /fetch failed|SocketError|other side closed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|network/i.test(msg);
+    if (networkError && calendarConfirmed && calendarAllowed && afterClose) {
+      return {
+        date, allowed: true, open: true, calendarConfirmed, tradeConfirmed: false,
+        reason: 'TSMC quote unavailable; full-year TWSE calendar confirms a trading day',
+      };
+    }
+    if (networkError && calendarConfirmed && !calendarAllowed) {
+      return { date, allowed: false, reason: `TWSE calendar confirms a holiday: ${calendarReason}` };
+    }
+    throw new Error(`TSMC quote unavailable; ${calendarError || calendarReason || 'no verified trading-day fallback'}: ${msg}`);
+  }
+
   if (quote?.rtcode !== '0000' || !Array.isArray(quote.msgArray) ||
       !/^\d{8}$/.test(quote.queryTime?.sysDate ?? '')) {
-    throw new Error('Invalid TWSE current-session response');
+    throw new Error(`Invalid TSMC quote response; ${calendarError || calendarReason || 'calendar unavailable'}`);
   }
+
   const compactDate = date.replaceAll('-', '');
   const traded = quote.queryTime.sysDate === compactDate && quote.msgArray.some((row) =>
     row.c === '2330' && row.ex === 'tse' && row.d === compactDate &&
     Number(row.v) > 0 && /^\d{2}:\d{2}:\d{2}$/.test(row.t ?? '') && row.t >= '13:30:00');
-  return {
-    date, allowed: traded,
-    reason: traded ? 'TWSE calendar and current-date closing trade confirmed' :
-      'No current-date closing trade confirmed (closed or data not ready)',
-  };
+
+  if (traded) {
+    return {
+      date, allowed: true, open: true, calendarConfirmed, tradeConfirmed: true,
+      reason: 'TSMC current-date closing trade confirms the exchange opened',
+    };
+  }
+  if (calendarConfirmed && calendarAllowed) {
+    return { date, allowed: true, open: true, calendarConfirmed, tradeConfirmed: false,
+      reason: 'Full-year TWSE calendar confirms a trading day; no TSMC closing trade was returned' };
+  }
+  if (calendarConfirmed) {
+    return { date, allowed: false,
+      reason: `TWSE calendar and TSMC data both indicate a non-trading day: ${calendarReason}` };
+  }
+  throw new Error(`No current-date TSMC trade and the TWSE calendar could not be confirmed: ${calendarError}`);
 }
