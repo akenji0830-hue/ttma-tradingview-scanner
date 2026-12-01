@@ -88,12 +88,12 @@ test('expired-year or incomplete calendars fail closed', () => {
   assert.throws(() => calendarStatus('2026-10-05', [{}]), /calendar date/);
 });
 
-test('unavailable official API retries twice then never authorizes a scan', async () => {
+test('unavailable calendar and quote APIs retry twice then never authorize a scan', async () => {
   let calls = 0;
   await assert.rejects(() => marketDayStatus({ now: at('2026-10-05'), fetcher: async () => {
     calls += 1; throw new Error('Unavailable');
   } }), /Unavailable/);
-  assert.equal(calls, 2);
+  assert.equal(calls, 4);
 });
 
 test('invalid quote response fails closed', async () => {
