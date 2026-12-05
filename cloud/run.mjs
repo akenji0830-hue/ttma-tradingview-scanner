@@ -107,23 +107,32 @@ try {
       writeFile(resolve(runDir, 'TradingView-scan-summary-latest.json'), JSON.stringify(summary, null, 2), 'utf8'),
     ]);
   }
-  const signalDateColumn = (allSignals[0] ?? []).indexOf('DataDate');
-  const todaySignals = allSignals.slice(1).filter((row) => signalDateColumn >= 0 && row[signalDateColumn] === date);
-  const todayPath = resolve(runDir, 'TradingView-signals-today.csv');
-  await writeFile(todayPath, toCsv([allSignals[0], ...todaySignals]), 'utf8');
+const longSignalColumn = auditHeader.indexOf('LongSignal');
+const shortSignalColumn = auditHeader.indexOf('ShortSignal');
+const todayLongSignals = auditedRows.filter((row) =>
+  row[statusColumn] === 'OK' && row[dateColumn] === date && longSignalColumn >= 0 && row[longSignalColumn]);
+const todayShortSignals = auditedRows.filter((row) =>
+  row[statusColumn] === 'OK' && row[dateColumn] === date && shortSignalColumn >= 0 && row[shortSignalColumn]);
+const todayLongPath = resolve(runDir, 'TradingView-signals-long-today.csv');
+const todayShortPath = resolve(runDir, 'TradingView-signals-short-today.csv');
+await Promise.all([
+  writeFile(todayLongPath, toCsv([auditHeader, ...todayLongSignals]), 'utf8'),
+  writeFile(todayShortPath, toCsv([auditHeader, ...todayShortSignals]), 'utf8'),
+]);
   if (test) {
-    console.log(`Cloud test finished: ${summary.ok}/${summary.stocks} checked, ${todaySignals.length} current-date signals. No email sent. Check DataDate in: ${runDir}`);
+   console.log(`Cloud test finished: ${summary.ok}/${summary.stocks} checked, long ${todayLongSignals.length}, short ${todayShortSignals.length}. No email sent. Check DataDate in: ${runDir}`);
   } else {
     const message = {
       from: smtpUser,
       to: recipient,
       messageId: `<ttma-signals-${date}-${process.env.GITHUB_RUN_ID || Date.now()}@ttma-scanner.invalid>`,
-      subject: `[TradingView] ${date} L1 / S Alpha：今日 ${todaySignals.length} 檔，${summary.errors} 檔資料無法確認已跳過${summary.errors ? '（結果未齊）' : ''}`,
-      text: `本次掃描：${summary.stocks} 檔；成功 ${summary.ok} 檔；讀取失敗或日期過期並跳過 ${summary.errors} 檔。每檔讀取失敗的股票已在兩輪中各嘗試一次，仍無法讀取者保留為錯誤並列入失敗清單，不會當成無訊號。\n訊號附件只保留 DataDate = ${date} 的股票；完整稽核與失敗清單亦附上。${summary.errors ? '\n注意：結果未齊，未讀取的股票不能視為沒有訊號。' : ''}`,
-      attachments: [
-        { filename: 'TradingView-signals-today.csv', path: todayPath },
-        ...['TradingView-scan-latest.csv', 'TradingView-errors-latest.csv'].map((filename) => ({ filename, path: resolve(runDir, filename) })),
-      ],
+      subject: `[TradingView] ${date} 多方 ${todayLongSignals.length} 檔 (L1/S Alpha)｜空方 ${todayShortSignals.length} 檔 (P1/S Beta)，${summary.errors} 檔資料無法確認已跳過${summary.errors ? ' (結果未齊)' : ''}`,
+text: `本次掃描：${summary.stocks} 檔；成功 ${summary.ok} 檔；讀取失敗或日期過期並跳過 ${summary.errors} 檔。\n今日多方（L1 / S Alpha）：${todayLongSignals.length} 檔（附件 TradingView-signals-long-today.csv）\n今日空方（P1 / S Beta）：${todayShortSignals.length} 檔（附件 TradingView-signals-short-today.csv）\n訊號附件只保留 DataDate = ${date} 的股票；完整稽核與失敗清單亦附上。${summary.errors ? '\n注意：結果未齊，未讀取的股票不能視為沒有訊號。' : ''}`,
+attachments: [
+  { filename: 'TradingView-signals-long-today.csv', path: todayLongPath },
+  { filename: 'TradingView-signals-short-today.csv', path: todayShortPath },
+  ...['TradingView-scan-latest.csv', 'TradingView-errors-latest.csv'].map((filename) => ({ filename, path: resolve(runDir, filename) })),
+],
     };
     const info = await withRecovery(() => transport.sendMail(message), { attempts: 2 });
     await saveDelivery(date, summary, info);
