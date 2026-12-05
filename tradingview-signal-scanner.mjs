@@ -400,7 +400,7 @@ async function ensureDataWindow(session) {
   }));
 
   await waitUntil(
-    () => session.evaluate(pageFunction(() => /🔥 S Alpha/.test(document.body?.innerText ?? ""))),
+    () => session.evaluate(pageFunction(() => { const t = document.body?.innerText ?? ""; return /🔥 S Alpha/.test(t) && /tTMA-quant\s+Bearish/i.test(t) && /(?:P1 Signal|S_Alpha Signal|\u2744\uFE0F\s*S Beta)/i.test(t); })),
     18_000,
     "數據視窗裡找不到『🔥 S Alpha』。請確認圖表已載入 tTMA ST 指標，且帳號仍有使用權限",
   );
@@ -420,17 +420,23 @@ async function readSignalData(session) {
     const en = text.lastIndexOf("Date\n");
     const start = Math.max(zh, en);
     if (start < 0) return null;
-    const block = text.slice(start, start + 2_800);
+    const block = text.slice(start, start + 4_500);
     const match = block.match(/(?:日期|Date)\n([^\n]+)[\s\S]*?🔥 S Alpha\n([^\n]+)\n🟢 L1\n([^\n]+)/);
     if (!match) return null;
     const identity = block.match(/\n(\d{4})\s*·[^\n]*·\s*(TWSE|TPEX)\n/i);
     const date = match[1].match(/(\d{4}-\d{2}-\d{2})/)?.[1] ?? match[1].trim();
+    const bearishIndex = block.search(/tTMA-quant\s+Bearish/i);
+    const bearishBlock = bearishIndex >= 0 ? block.slice(bearishIndex, bearishIndex + 1_500) : "";
+    const sBetaMatch = bearishBlock.match(/(?:\u2744\uFE0F\s*S Beta|S_Beta Signal|S_Alpha Signal)\n([^\n]+)/i);
+    const p1Match = bearishBlock.match(/(?:\uD83D\uDFE2\s*P1|P1 Signal|P1)\n([^\n]+)/i);
     return {
       code: identity?.[1] ?? null,
       market: identity?.[2]?.toUpperCase() ?? null,
       dataDate: date,
       sAlphaRaw: match[2].trim(),
       l1Raw: match[3].trim(),
+     sBetaRaw: sBetaMatch?.[1]?.trim() ?? "",
+      p1Raw: p1Match?.[1]?.trim() ?? "",
     };
   }));
 }
@@ -592,8 +598,8 @@ async function prepareDataWindowFast(session, state, controls) {
       .filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
     const bodyText = document.body?.innerText ?? "";
     const dateStart = Math.max(bodyText.lastIndexOf("日期\n"), bodyText.lastIndexOf("Date\n"));
-    const dataBlock = dateStart >= 0 ? bodyText.slice(dateStart, dateStart + 2_800) : "";
-    if (dataBlock.includes("🔥 S Alpha\n") && dataBlock.includes("🟢 L1\n")) return "";
+    const dataBlock = dateStart >= 0 ? bodyText.slice(dateStart, dateStart + 4_500) : "";
+    if (dataBlock.includes("🔥 S Alpha\n") && dataBlock.includes("🟢 L1\n") && /tTMA-quant\s+Bearish/i.test(dataBlock) && /(?:P1 Signal|S_Alpha Signal|\u2744\uFE0F\s*S Beta)\n/i.test(dataBlock)) return "";
     const buttons = [...document.querySelectorAll("button, [role='button'], [role='tab']")].filter(visible);
     const dataTab = buttons.find((element) => /^(數據視窗|Data Window)$/i.test(label(element)));
     if (requested === "tab" && dataTab) {
@@ -624,7 +630,7 @@ async function readReadinessRaw(session) {
     });
     const bodyText = document.body?.innerText ?? "";
     const dateStart = Math.max(bodyText.lastIndexOf("日期\n"), bodyText.lastIndexOf("Date\n"));
-    const dataBlock = dateStart >= 0 ? bodyText.slice(dateStart, dateStart + 2_800) : "";
+    const dataBlock = dateStart >= 0 ? bodyText.slice(dateStart, dateStart + 4_500) : "";
     const label = (element) => [element.textContent, element.getAttribute?.("aria-label"), element.getAttribute?.("title")]
       .filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
     const controls = [...document.querySelectorAll("button, [role='button'], [role='tab']")];
@@ -641,7 +647,7 @@ async function readReadinessRaw(session) {
         [...chart.querySelectorAll("[aria-busy='true'], [role='progressbar']")].some(visible)),
       controls: {
         hasDateBlock: dateStart >= 0,
-        hasSignalBlock: dataBlock.includes("🔥 S Alpha\n") && dataBlock.includes("🟢 L1\n"),
+        hasSignalBlock: dataBlock.includes("🔥 S Alpha\n") && dataBlock.includes("🟢 L1\n") && /tTMA-quant\s+Bearish/i.test(dataBlock) && /(?:P1 Signal|S_Alpha Signal|❄️\s*S Beta)\n/i.test(dataBlock),
         dataTabFound: Boolean(dataTab),
         dataTabLabel: dataTab ? label(dataTab) : null,
         dataTabAriaSelected: dataTab?.getAttribute("aria-selected") ?? null,
@@ -769,21 +775,32 @@ async function scanOne(session, stock) {
     throw error;
   }
   const { data, modeUsed, fallbackReason } = result;
+const sAlpha = isTriggered(data.sAlphaRaw);
+const l1 = isTriggered(data.l1Raw);
+const sBeta = isTriggered(data.sBetaRaw);
+const p1 = isTriggered(data.p1Raw);
+const longSignal = [sAlpha ? "S_ALPHA" : null, l1 ? "L1" : null].filter(Boolean).join("+");
+const shortSignal = [sBeta ? "S_BETA" : null, p1 ? "P1" : null].filter(Boolean).join("+");
+const signal = [longSignal, shortSignal].filter(Boolean).join("+");
   return {
+  
     status: "OK",
-    signal: [
-      isTriggered(data.sAlphaRaw) ? "S_ALPHA" : null,
-      isTriggered(data.l1Raw) ? "L1" : null,
-    ].filter(Boolean).join("+"),
+    signal,
+longSignal,
+shortSignal,
     code: stock.code,
     name: stock.name ?? "",
     market: stock.market,
     tradingViewSymbol: stock.tradingViewSymbol,
     dataDate: data.dataDate,
-    sAlpha: isTriggered(data.sAlphaRaw),
-    l1: isTriggered(data.l1Raw),
-    sAlphaRaw: data.sAlphaRaw,
-    l1Raw: data.l1Raw,
+    sAlpha,
+l1,
+sBeta,
+p1,
+sAlphaRaw: data.sAlphaRaw,
+l1Raw: data.l1Raw,
+sBetaRaw: data.sBetaRaw,
+p1Raw: data.p1Raw,
     checkedAt: new Date().toISOString(),
     error: "",
     elapsedMs: Date.now() - startedAt,
@@ -983,16 +1000,8 @@ function csvEscape(value) {
 }
 
 function rowsToCsv(rows) {
-  const headers = [
-    "Status", "Signal", "Code", "Name", "Market", "TradingViewSymbol", "DataDate",
-    "SAlpha", "L1", "SAlphaRaw", "L1Raw", "CheckedAt", "Error",
-    "ElapsedMs", "ModeUsed", "FallbackReason",
-  ];
-  const keys = [
-    "status", "signal", "code", "name", "market", "tradingViewSymbol", "dataDate",
-    "sAlpha", "l1", "sAlphaRaw", "l1Raw", "checkedAt", "error",
-    "elapsedMs", "modeUsed", "fallbackReason",
-  ];
+  const headers = ["Status", "Signal", "LongSignal", "ShortSignal", "Code", "Name", "Market", "TradingViewSymbol", "DataDate", "SAlpha", "L1", "SBeta", "P1", "SAlphaRaw", "L1Raw", "SBetaRaw", "P1Raw", "CheckedAt", "Error", "ElapsedMs", "ModeUsed", "FallbackReason"];
+const keys = ["status", "signal", "longSignal", "shortSignal", "code", "name", "market", "tradingViewSymbol", "dataDate", "sAlpha", "l1", "sBeta", "p1", "sAlphaRaw", "l1Raw", "sBetaRaw", "p1Raw", "checkedAt", "error", "elapsedMs", "modeUsed", "fallbackReason"];
   return `\uFEFF${headers.map(csvEscape).join(",")}\r\n${rows
     .map((row) => keys.map((key) => csvEscape(row[key])).join(","))
     .join("\r\n")}\r\n`;
@@ -1011,25 +1020,31 @@ function timestamp() {
 
 async function writeReports(rows, runTimestamp) {
   await mkdir(reportDirectory, { recursive: true });
-  const signals = rows.filter((row) => row.status === "OK" && (row.sAlpha || row.l1));
-  const errors = rows.filter((row) => row.status !== "OK");
-  const files = {
-    audit: resolve(reportDirectory, `TradingView-scan-${runTimestamp}.csv`),
-    signals: resolve(reportDirectory, `TradingView-signals-${runTimestamp}.csv`),
-    errors: resolve(reportDirectory, `TradingView-errors-${runTimestamp}.csv`),
-    auditLatest: resolve(reportDirectory, "TradingView-scan-latest.csv"),
-    signalsLatest: resolve(reportDirectory, "TradingView-signals-latest.csv"),
-    errorsLatest: resolve(reportDirectory, "TradingView-errors-latest.csv"),
-  };
-  await Promise.all([
-    writeFile(files.audit, rowsToCsv(rows), "utf8"),
-    writeFile(files.signals, rowsToCsv(signals), "utf8"),
-    writeFile(files.errors, rowsToCsv(errors), "utf8"),
-    writeFile(files.auditLatest, rowsToCsv(rows), "utf8"),
-    writeFile(files.signalsLatest, rowsToCsv(signals), "utf8"),
-    writeFile(files.errorsLatest, rowsToCsv(errors), "utf8"),
-  ]);
-  return { files, signals, errors };
+  const longSignals = rows.filter((row) => row.status === "OK" && (row.sAlpha || row.l1));
+const shortSignals = rows.filter((row) => row.status === "OK" && (row.sBeta || row.p1));
+const signals = rows.filter((row) => row.status === "OK" && (row.sAlpha || row.l1 || row.sBeta || row.p1));
+const errors = rows.filter((row) => row.status !== "OK");
+const files = {
+audit: resolve(reportDirectory, `TradingView-scan-${runTimestamp}.csv`),
+signals: resolve(reportDirectory, `TradingView-signals-${runTimestamp}.csv`),
+errors: resolve(reportDirectory, `TradingView-errors-${runTimestamp}.csv`),
+auditLatest: resolve(reportDirectory, "TradingView-scan-latest.csv"),
+signalsLatest: resolve(reportDirectory, "TradingView-signals-latest.csv"),
+longSignalsLatest: resolve(reportDirectory, "TradingView-signals-long-latest.csv"),
+shortSignalsLatest: resolve(reportDirectory, "TradingView-signals-short-latest.csv"),
+errorsLatest: resolve(reportDirectory, "TradingView-errors-latest.csv"),
+};
+await Promise.all([
+writeFile(files.audit, rowsToCsv(rows), "utf8"),
+writeFile(files.signals, rowsToCsv(signals), "utf8"),
+writeFile(files.errors, rowsToCsv(errors), "utf8"),
+writeFile(files.auditLatest, rowsToCsv(rows), "utf8"),
+writeFile(files.signalsLatest, rowsToCsv(signals), "utf8"),
+writeFile(files.longSignalsLatest, rowsToCsv(longSignals), "utf8"),
+writeFile(files.shortSignalsLatest, rowsToCsv(shortSignals), "utf8"),
+writeFile(files.errorsLatest, rowsToCsv(errors), "utf8"),
+]);
+return { files, signals, longSignals, shortSignals, errors };
 }
 
 function stockFingerprint(stocks) {
@@ -1131,7 +1146,9 @@ async function scan() {
         } catch (error) {
           row = {
             status: "ERROR",
-            signal: "",
+signal: "",
+longSignal: "",
+shortSignal: "",
             code: stock.code,
             name: stock.name ?? "",
             market: stock.market,
@@ -1139,8 +1156,12 @@ async function scan() {
             dataDate: "",
             sAlpha: false,
             l1: false,
+sBeta: false,
+p1: false,
             sAlphaRaw: "",
             l1Raw: "",
+sBetaRaw: "",
+p1Raw: "",
             checkedAt: new Date().toISOString(),
             error: error instanceof Error ? error.message : String(error),
             elapsedMs: error.elapsedMs ?? 0,
@@ -1173,6 +1194,8 @@ async function scan() {
       ok: rows.filter((row) => row.status === "OK").length,
       errors: report.errors.length,
       signals: report.signals.length,
+longSignals: report.longSignals.length,
+shortSignals: report.shortSignals.length,
       safeFallbackRows: rows.filter((row) => row.modeUsed === "safe-fallback").length,
     };
     await Promise.all([
