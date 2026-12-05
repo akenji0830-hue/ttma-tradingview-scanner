@@ -31,8 +31,12 @@ function intervalKind(text) {
 export function parseReadinessSnapshot(raw) {
   const text = String(raw?.bodyText ?? "");
   const start = Math.max(text.lastIndexOf("日期\n"), text.lastIndexOf("Date\n"));
-  const block = start < 0 ? "" : text.slice(start, start + 2_800);
+  const block = start < 0 ? "" : text.slice(start, start + 4_500);
   const signal = block.match(/(?:日期|Date)\n([^\n]+)[\s\S]*?🔥 S Alpha\n([^\n]+)\n🟢 L1\n([^\n]+)/);
+  const bearishIndex = block.search(/tTMA-quant\s+Bearish/i);
+  const bearishBlock = bearishIndex >= 0 ? block.slice(bearishIndex, bearishIndex + 1_500) : "";
+  const sBetaMatch = bearishBlock.match(/(?:❄️\s*S Beta|S_Beta Signal|S_Alpha Signal)\n([^\n]+)/i);
+  const p1Match = bearishBlock.match(/(?:🟢\s*P1|P1 Signal|P1)\n([^\n]+)/i);
   const identity = block.match(/\n(\d{4})\s*·([^\n]*)·\s*(TWSE|TPEX)\s*(?:\n|$)/i);
   const chartLabels = (raw?.chartLabels ?? []).filter((label) => /圖表|chart/i.test(label));
   const charts = chartLabels.map((label) => {
@@ -65,6 +69,8 @@ export function parseReadinessSnapshot(raw) {
     dataDate: signal?.[1]?.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? null,
     sAlphaRaw: signal?.[2]?.trim() ?? null,
     l1Raw: signal?.[3]?.trim() ?? null,
+   sBetaRaw: sBetaMatch?.[1]?.trim() ?? null,
+   p1Raw: p1Match?.[1]?.trim() ?? null,
     busy: Boolean(raw?.busy),
     documentReady: ["interactive", "complete"].includes(raw?.readyState),
   };
@@ -81,6 +87,7 @@ export function readinessIssue(snapshot, stock, { documentMatches = true, pointe
   if (!snapshot.dataDate) return "尚未讀到資料日期";
   if (snapshot.busy) return "圖表仍在載入";
   if (parsePlotNumber(snapshot.sAlphaRaw) === null || parsePlotNumber(snapshot.l1Raw) === null) return "S Alpha 或 L1 尚未載入有效數值";
+  if (parsePlotNumber(snapshot.sBetaRaw) === null || parsePlotNumber(snapshot.p1Raw) === null) return "S Beta 或 P1 尚未載入有效數值";
   return "";
 }
 
@@ -96,7 +103,7 @@ export function createReadinessGate(stock, { stableMs = 300 } = {}) {
     const key = JSON.stringify([
       snapshot.chartCode, snapshot.chartMarket, snapshot.chartDaily, snapshot.dataDaily,
       snapshot.chartNonDaily, snapshot.dataNonDaily,
-      snapshot.code, snapshot.market, snapshot.dataDate, snapshot.sAlphaRaw, snapshot.l1Raw,
+      snapshot.code, snapshot.market, snapshot.dataDate, snapshot.sAlphaRaw, snapshot.l1Raw, snapshot.sBetaRaw, snapshot.p1Raw,
     ]);
     if (key !== previousKey) {
       previousKey = key;
